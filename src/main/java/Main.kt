@@ -488,8 +488,8 @@ class Main:Base(){
  @Composable fun IntroAnimation(done:()->Unit){
   val p=remember{Animatable(0f)}
   LaunchedEffect(Unit){
-   p.animateTo(1f,tween(950,easing=FastOutSlowInEasing))
-   kotlinx.coroutines.delay(300)
+   p.animateTo(1f,tween(1400,easing=FastOutSlowInEasing))
+   kotlinx.coroutines.delay(600)
    done()
   }
   val colors=listOf(Color(0xff34a853),Color(0xff8cc63f),Color(0xfffbbc04),Color(0xfffa7b17),Color(0xffea4335))
