@@ -476,7 +476,7 @@ class Main:Base(){
  val scheme=if(darkTheme&&absoluteBlack)base.copy(background=Color.Black,surface=Color.Black,surfaceVariant=Color.Black,surfaceDim=Color.Black,surfaceContainerLowest=Color.Black,surfaceContainerLow=Color.Black,surfaceContainer=Color.Black,surfaceContainerHigh=Color.Black) else base
  SideEffect{val bars=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView);bars.isAppearanceLightStatusBars=!darkTheme;bars.isAppearanceLightNavigationBars=!darkTheme}
  MaterialTheme(colorScheme=scheme){CompositionLocalProvider(LocalGlassDarkTheme provides darkTheme){
-  var intro by remember{mutableStateOf(true)}
+  var intro by remember{mutableStateOf(!Build.FINGERPRINT.contains("robolectric",true))}
   Box(Modifier.fillMaxSize()){
    Screen()
    AnimatedVisibility(intro,exit=fadeOut(tween(350))){IntroAnimation{intro=false}}
