@@ -244,10 +244,10 @@ class Main:Base(){
    }
  }
  private var updateVersion by mutableStateOf<String?>(null)
- /** Busca a release de firmware mais recente no repositório, baixa, valida e guarda no celular para enviar depois pelo Wi-Fi do gauge. */
+ /** Busca a atualização de firmware mais recente, baixa, valida e guarda no celular para enviar depois pelo Wi-Fi do gauge. */
  private fun checkUpdate(){
   task{
-   val release=Update.latest()?:throw IllegalArgumentException("Nenhuma atualização publicada no repositório ainda.")
+   val release=Update.latest()?:throw IllegalArgumentException("Nenhuma atualização de firmware publicada ainda.")
    val installed=wifiState?.takeIf{it.ok}?.version
    if(installed!=null&&Update.compare(release.version,installed)<=0)
     return@task "O gauge já está na versão mais recente ($installed). Nada para baixar."
@@ -258,7 +258,7 @@ class Main:Base(){
    "Atualização ${release.version} baixada e conferida (${formatBytes(bytes.size.toLong())}). Conecte ao Wi-Fi Gauge-Setup e toque em Enviar firmware."+(if(installed!=null)" Versão instalada: $installed." else "")
   }
  }
- /** Recarrega o firmware baixado do repositório, se houver, para enviar sem precisar baixar de novo. */
+ /** Recarrega o firmware baixado, se houver, para enviar sem precisar baixar de novo. */
  private fun restoreCachedUpdate(){
   try{
    val f=java.io.File(filesDir,"firmware-cache.bin")
@@ -273,10 +273,10 @@ class Main:Base(){
  private var appUpdateText by mutableStateOf("")
  private var appUpdateBusy by mutableStateOf(false)
  private fun appVersion():String=try{packageManager.getPackageInfo(packageName,0).versionName?:"?"}catch(e:Exception){"?"}
- /** Busca release app-x.y no repositório, baixa o APK, confere o pacote e abre a instalação do Android. */
+ /** Busca a atualização do app, baixa o APK, confere o pacote e abre a instalação do Android. */
  private fun checkAppUpdate(){
   if(appUpdateBusy)return
-  appUpdateBusy=true;appUpdateText="Consultando o repositório…"
+  appUpdateBusy=true;appUpdateText="Consultando atualizações…"
   uiScope.launch{
    try{
     val release=withContext(Dispatchers.IO){Update.latestApp()}
@@ -298,6 +298,22 @@ class Main:Base(){
    }catch(e:IllegalArgumentException){appUpdateText=e.message?:"Não foi possível atualizar."}
    catch(e:Exception){appUpdateText="Sem confirmação. Confira a internet e tente de novo."}
    finally{appUpdateBusy=false}
+  }
+ }
+ private var appNotice by mutableStateOf<String?>(null)
+ private var fwNotice by mutableStateOf<String?>(null)
+ /** Verificação silenciosa ao abrir o app: só avisa se houver versão nova do app ou do firmware. Sem internet (ex.: Wi-Fi do gauge) falha em silêncio. */
+ private fun startupUpdateCheck(){
+  uiScope.launch{
+   try{
+    val app=withContext(Dispatchers.IO){Update.latestApp()}
+    if(app!=null&&Update.compare(app.version,appVersion())>0)appNotice=app.version
+   }catch(e:Exception){}
+   try{
+    val fw=withContext(Dispatchers.IO){Update.latest()}
+    val known=updateVersion
+    if(fw!=null&&(known==null||Update.compare(fw.version,known)>0))fwNotice=fw.version
+   }catch(e:Exception){}
   }
  }
  private fun sendFirmware(bin:ByteArray?){
@@ -365,7 +381,7 @@ class Main:Base(){
    if(!working){
     tile(Icons.Rounded.Wifi,"Abrir Wi-Fi","Gauge-Setup"){startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))}
     tile(Icons.Rounded.Memory,"Consultar versão instalada","Toque para verificar a conexão"){refreshWifi()}
-    tile(Icons.Rounded.CloudDownload,"Buscar atualização no repositório",updateVersion?.let{"Baixada: $it"}?:"Baixa a versão mais recente com internet"){checkUpdate()}
+    tile(Icons.Rounded.CloudDownload,"Buscar atualização do firmware",updateVersion?.let{"Baixada: $it"}?:"Baixa a versão mais recente com internet"){checkUpdate()}
     tile(Icons.Rounded.Folder,"Selecionar firmware OTA",filename){filePicker.launch(arrayOf("*/*"))}
    }
    val bin=image
@@ -376,7 +392,7 @@ class Main:Base(){
       Text(filename)
       Text("Tamanho: ${formatBytes(bin.size.toLong())}")
       Text("SHA-256: $fileSha…")
-      Text(if(updateVersion!=null&&filename==getPreferences(0).getString("update_file",null))"Atualização $updateVersion baixada do repositório. Integridade conferida." else "Imagem OTA reconhecida e integridade conferida. A versão de destino não está disponível nos metadados lidos pelo app; confirme-a no Gauge após reiniciar.",style=MaterialTheme.typography.bodyMedium)
+      Text(if(updateVersion!=null&&filename==getPreferences(0).getString("update_file",null))"Atualização $updateVersion baixada. Integridade conferida." else "Imagem OTA reconhecida e integridade conferida. A versão de destino não está disponível nos metadados lidos pelo app; confirme-a no Gauge após reiniciar.",style=MaterialTheme.typography.bodyMedium)
       val g=wifiState
       if(g?.ok==true&&g.freeBytes!=null){
        val free=g.freeBytes
@@ -525,6 +541,7 @@ class Main:Base(){
  otaVersionBefore=preferences.getString("ota_version_before",null)
  restoreProfiles()
  restoreCachedUpdate()
+ startupUpdateCheck()
  enableEdgeToEdge();setContent{
  val systemDark=isSystemInDarkTheme()
  val darkTheme=when(themeMode){1->false;2->true;else->systemDark}
@@ -543,46 +560,71 @@ class Main:Base(){
  }}
  }}
 
- /** Animação de abertura do app: arco do manômetro desenhando, ponteiro varrendo e nome. */
+ /** Abertura: arco com marcas de escala, ponteiro com leve ultrapassagem, brilho e nome subindo. Toque pula. */
  @Composable fun IntroAnimation(done:()->Unit){
   val p=remember{Animatable(0f)}
+  val needle=remember{Animatable(0f)}
   LaunchedEffect(Unit){
-   p.animateTo(1f,tween(1400,easing=FastOutSlowInEasing))
-   kotlinx.coroutines.delay(600)
+   launch{needle.animateTo(0.62f,spring(dampingRatio=0.55f,stiffness=90f))}
+   p.animateTo(1f,tween(1250,easing=FastOutSlowInEasing))
+   kotlinx.coroutines.delay(450)
    done()
   }
   val colors=listOf(Color(0xff34a853),Color(0xff8cc63f),Color(0xfffbbc04),Color(0xfffa7b17),Color(0xffea4335))
-  Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),contentAlignment=Alignment.Center){
+  val glow=MaterialTheme.colorScheme.primary
+  Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable{done()},contentAlignment=Alignment.Center){
+   Canvas(Modifier.size(340.dp)){
+    drawCircle(glow.copy(alpha=0.10f*p.value),size.minDimension/2)
+    drawCircle(glow.copy(alpha=0.06f*p.value),size.minDimension/2.6f)
+   }
    Column(horizontalAlignment=Alignment.CenterHorizontally){
-    Canvas(Modifier.size(170.dp)){
-     val stroke=26f;val inset=stroke/2+6f
+    Canvas(Modifier.size(190.dp).graphicsLayer{scaleX=0.92f+0.08f*p.value;scaleY=0.92f+0.08f*p.value}){
+     val stroke=30f;val inset=stroke/2+16f
      val arcSize=androidx.compose.ui.geometry.Size(size.width-2*inset,size.height-2*inset)
      val topLeft=androidx.compose.ui.geometry.Offset(inset,inset)
+     val cx=size.width/2;val cy=size.height/2
+     // marcas de escala
+     for(t in 0..10){
+      val a=Math.toRadians((135f+t*27f).toDouble())
+      val r1=size.width/2-inset+10f;val r0=r1-(if(t%5==0)16f else 10f)
+      val vis=((p.value*11f)-t).coerceIn(0f,1f)
+      if(vis>0f)drawLine(Color(0xff9aa0a6).copy(alpha=vis),
+       androidx.compose.ui.geometry.Offset(cx+(r0*Math.cos(a)).toFloat(),cy+(r0*Math.sin(a)).toFloat()),
+       androidx.compose.ui.geometry.Offset(cx+(r1*Math.cos(a)).toFloat(),cy+(r1*Math.sin(a)).toFloat()),
+       strokeWidth=4f,cap=StrokeCap.Round)
+     }
      colors.forEachIndexed{i,c->
       val segStart=135f+i*54f;val segSweep=49f
       val visible=(p.value*270f-(i*54f)).coerceIn(0f,segSweep)
       if(visible>0f)drawArc(c,segStart,visible,false,topLeft,arcSize,style=Stroke(stroke,cap=StrokeCap.Round))
      }
-     val angle=Math.toRadians((135f+270f*0.62f*p.value).toDouble())
-     val cx=size.width/2;val cy=size.height/2;val len=size.width/2-inset-14f
+     val angle=Math.toRadians((135f+270f*needle.value).toDouble())
+     val len=size.width/2-inset-16f
      drawLine(Color(0xff5f6368),androidx.compose.ui.geometry.Offset(cx,cy),
       androidx.compose.ui.geometry.Offset(cx+(len*Math.cos(angle)).toFloat(),cy+(len*Math.sin(angle)).toFloat()),
-      strokeWidth=10f,cap=StrokeCap.Round)
-     drawCircle(Color(0xff3c4043),16f,androidx.compose.ui.geometry.Offset(cx,cy))
-     drawCircle(Color.White,6f,androidx.compose.ui.geometry.Offset(cx,cy))
+      strokeWidth=11f,cap=StrokeCap.Round)
+     drawCircle(Color(0xff3c4043),17f,androidx.compose.ui.geometry.Offset(cx,cy))
+     drawCircle(Color.White,6.5f,androidx.compose.ui.geometry.Offset(cx,cy))
     }
-    Text("Gauge",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,
-     modifier=Modifier.padding(top=18.dp).graphicsLayer{alpha=((p.value-0.35f)/0.65f).coerceIn(0f,1f)})
-    Text("Wi-Fi OTA",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
-     modifier=Modifier.graphicsLayer{alpha=((p.value-0.55f)/0.45f).coerceIn(0f,1f)})
+    Text("Gauge",style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold,
+     modifier=Modifier.padding(top=20.dp).graphicsLayer{alpha=((p.value-0.3f)/0.7f).coerceIn(0f,1f);translationY=(1f-p.value)*24f})
+    Text("Wi-Fi OTA",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
+     modifier=Modifier.graphicsLayer{alpha=((p.value-0.5f)/0.5f).coerceIn(0f,1f);translationY=(1f-p.value)*16f})
    }
+   Text("versão ${appVersion()}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=36.dp).graphicsLayer{alpha=p.value})
   }
  }
- @Composable fun title(s:String){Text(s,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=10.dp,bottom=4.dp))}
+ @Composable fun title(s:String){Text(s,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary,modifier=Modifier.padding(top=14.dp,bottom=2.dp))}
+ @Composable fun card(content:@Composable ColumnScope.()->Unit){
+  Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.5f)),modifier=Modifier.fillMaxWidth()){
+   Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+  }
+ }
  @Composable fun tile(icon:ImageVector,name:String,value:String="",click:()->Unit){
- Surface(onClick=click,shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surfaceContainer,modifier=Modifier.heightIn(min=56.dp)){
- Row(Modifier.fillMaxWidth().padding(17.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
- Icon(icon,null,tint=MaterialTheme.colorScheme.primary)
+ Surface(onClick=click,shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.5f)),modifier=Modifier.fillMaxWidth().heightIn(min=60.dp)){
+ Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+ Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.primaryContainer),contentAlignment=Alignment.Center){Icon(icon,null,tint=MaterialTheme.colorScheme.onPrimaryContainer,modifier=Modifier.size(21.dp))}
  Column(Modifier.weight(1f)){Text(name,fontWeight=FontWeight.SemiBold);if(value.isNotEmpty())Text(value,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
  Icon(Icons.Rounded.ChevronRight,null)
  }}}
@@ -749,19 +791,26 @@ class Main:Base(){
      Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
        Text("Configurações do app",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
        Text("Valem só para este celular. As opções do manômetro (ESP32) ficam na aba Gauge e são enviadas ao enviar o perfil.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-       title("Tema do app")
-       segments(listOf("Automático","Claro","Escuro"),themeMode){themeMode=it;getPreferences(0).edit().putInt("theme_mode",it).apply();applyIcon()}
-       Text("Automático segue o tema do celular. O fundo do ícone muda junto: branco no tema claro, escuro no tema escuro. No automático, o ícone atualiza quando você abre o app.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-       title("Tela")
-       absoluteBlackToggle()
-       Text("Fundo preto puro no tema escuro. O tema claro não muda.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+       title("Aparência")
+       card{
+        Text("Tema do app",fontWeight=FontWeight.SemiBold)
+        segments(listOf("Automático","Claro","Escuro"),themeMode){themeMode=it;getPreferences(0).edit().putInt("theme_mode",it).apply();applyIcon()}
+        Text("Automático segue o tema do celular. O fundo do ícone muda junto: branco no tema claro, escuro no tema escuro.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        absoluteBlackToggle()
+        Text("Preto absoluto: fundo preto puro no tema escuro. O tema claro não muda.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+       }
        title("Dock")
-       segments(listOf("Sólida","Glass"),if(dockGlass)1 else 0){dockGlass=it==1;getPreferences(0).edit().putBoolean("dock_glass",dockGlass).apply()}
-       Text("Glass usa a biblioteca Vitro (Liquid Glass): a dock vira vidro de verdade, com desfoque e refração do conteúdo que passa por trás ao rolar a tela.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-       title("Atualização do app")
-       Text("Versão instalada: ${appVersion()}. A busca consulta as releases do repositório no GitHub e baixa o APK novo; a instalação é confirmada por você na tela do Android e mantém perfis e configurações.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-       Button(onClick={checkAppUpdate()},enabled=!appUpdateBusy,modifier=Modifier.fillMaxWidth().height(48.dp)){if(appUpdateBusy)CircularProgressIndicator(Modifier.size(20.dp)) else Text("Buscar atualização do app")}
-       if(appUpdateText.isNotEmpty())Text(appUpdateText,style=MaterialTheme.typography.bodyMedium)
+       card{
+        segments(listOf("Sólida","Glass"),if(dockGlass)1 else 0){dockGlass=it==1;getPreferences(0).edit().putBoolean("dock_glass",dockGlass).apply()}
+        Text("Glass vira vidro de verdade, com desfoque e refração do conteúdo que passa por trás ao rolar a tela.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+       }
+       title("Atualizações")
+       card{
+        Text("Versão instalada: ${appVersion()}",fontWeight=FontWeight.SemiBold)
+        Text("Ao abrir, o app verifica sozinho se há versão nova dele e do firmware, e avisa aqui na tela inicial. A instalação é confirmada por você e mantém perfis e configurações.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick={checkAppUpdate()},enabled=!appUpdateBusy,modifier=Modifier.fillMaxWidth().height(48.dp)){if(appUpdateBusy)CircularProgressIndicator(Modifier.size(20.dp)) else Text("Buscar atualização do app")}
+        if(appUpdateText.isNotEmpty())Text(appUpdateText,style=MaterialTheme.typography.bodyMedium)
+       }
      }
    }
    return
@@ -776,7 +825,26 @@ class Main:Base(){
  val i=tab;key(i,page){
  Column(Modifier.padding(pad).fillMaxSize().glassBackdrop(backdrop).background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(start=18.dp,end=18.dp,top=10.dp,bottom=96.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
  Text(listOf("Meu painel","Conexão e ajustes","Meus perfis","Firmware")[i],style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
- when(i){0->Editor(v);1->Device(v);2->Profiles();else->Firmware()}
+ Text(listOf("Monte as dez telas do manômetro","Conecte e ajuste o gauge","Guarde e troque conjuntos de telas","Atualize o gauge sem cabo")[i],style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+ appNotice?.let{ver->
+  Surface(onClick={appNotice=null;settings=true},shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.fillMaxWidth()){
+   Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    Icon(Icons.Rounded.CloudDownload,null,tint=MaterialTheme.colorScheme.primary)
+    Column(Modifier.weight(1f)){Text("Nova versão do app: $ver",fontWeight=FontWeight.Bold);Text("Toque para atualizar",style=MaterialTheme.typography.bodyMedium)}
+    Icon(Icons.Rounded.ChevronRight,null)
+   }}}
+ fwNotice?.let{ver->
+  if(i!=3)Surface(onClick={fwNotice=null;tab=3},shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.secondaryContainer,modifier=Modifier.fillMaxWidth()){
+   Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    Icon(Icons.Rounded.Memory,null,tint=MaterialTheme.colorScheme.secondary)
+    Column(Modifier.weight(1f)){Text("Novo firmware: $ver",fontWeight=FontWeight.Bold);Text("Toque para baixar e enviar ao gauge",style=MaterialTheme.typography.bodyMedium)}
+    Icon(Icons.Rounded.ChevronRight,null)
+   }}}
+ AnimatedContent(i,transitionSpec={fadeIn(tween(220))+slideInHorizontally(tween(220)){it/8} togetherWith fadeOut(tween(160))},label="aba"){aba->
+  Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+   when(aba){0->Editor(v);1->Device(v);2->Profiles();else->Firmware()}
+  }
+ }
  }}
  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal=12.dp,vertical=6.dp),contentAlignment=Alignment.Center){
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
@@ -784,7 +852,8 @@ class Main:Base(){
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal=6.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
      tabs.forEachIndexed{i,t->
       val sel=tab==i
-      Surface(onClick={if(!working)tab=i},modifier=Modifier.widthIn(min=48.dp).heightIn(min=48.dp),shape=RoundedCornerShape(percent=50),color=if(sel)MaterialTheme.colorScheme.secondaryContainer.copy(alpha=if(dockGlass)0.85f else 1f) else Color.Transparent,contentColor=if(sel)MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant){
+      val pill by animateColorAsState(if(sel)MaterialTheme.colorScheme.secondaryContainer.copy(alpha=if(dockGlass)0.85f else 1f) else Color.Transparent,tween(250),label="dock")
+      Surface(onClick={if(!working)tab=i},modifier=Modifier.widthIn(min=48.dp).heightIn(min=48.dp),shape=RoundedCornerShape(percent=50),color=pill,contentColor=if(sel)MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant){
        Row(Modifier.padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
         Icon(icons[i],t,Modifier.size(22.dp))
         if(sel)Text(t,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
