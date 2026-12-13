@@ -24,7 +24,7 @@ android {
  }
  namespace 'br.com.gauge.wifi'
  compileSdk 37
- defaultConfig { applicationId 'br.com.gauge.wifi'; minSdk 26; targetSdk 37; versionCode 9; versionName '2.6' }
+ defaultConfig { applicationId 'br.com.gauge.wifi'; minSdk 26; targetSdk 37; versionCode 10; versionName '2.7' }
  buildFeatures { compose true }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
