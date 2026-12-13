@@ -47,7 +47,12 @@ object Update {
   * nenhuma com ".bin" anexado. Lança IllegalArgumentException com mensagem
   * pronta para o usuário quando a rede ou o GitHub falham.
   */
- fun latest(): Release? {
+ fun latest(): Release? = latestWith("fw-", ".bin")
+
+ /** Release mais recente do próprio app (tag "app-x.y" com APK anexado). */
+ fun latestApp(): Release? = latestWith("app-", ".apk")
+
+ private fun latestWith(prefix: String, extension: String): Release? {
   val c = get(api)
   try {
    when (c.responseCode) {
@@ -61,13 +66,13 @@ object Update {
     val r = releases.getJSONObject(i)
     if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue
     val tag = r.optString("tag_name")
-    if (!tag.startsWith("fw-")) continue
+    if (!tag.startsWith(prefix)) continue
     val assets = r.optJSONArray("assets") ?: continue
     for (j in 0 until assets.length()) {
      val a = assets.getJSONObject(j)
      val name = a.optString("name")
-     if (!name.endsWith(".bin", true)) continue
-     val version = tag.removePrefix("fw-")
+     if (!name.endsWith(extension, true)) continue
+     val version = tag.removePrefix(prefix)
      val candidate = Release(version, name, a.optString("browser_download_url"), a.optLong("size"), r.optString("body").trim())
      if (best == null || compare(candidate.version, best.version) > 0) best = candidate
     }
@@ -99,6 +104,30 @@ object Update {
    }
    // Mesma validação do arquivo escolhido manualmente: marcador e SHA-256.
    return Ota.image(ByteArrayInputStream(out.toByteArray()))
+  } finally { c.disconnect() }
+ }
+
+ /** Baixa um arquivo da release para [destino] (usado no APK do app). */
+ fun downloadToFile(release: Release, destino: java.io.File, progress: (Int) -> Unit) {
+  require(release.url.startsWith("https://")) { "Endereço de download inválido." }
+  val c = get(release.url)
+  try {
+   require(c.responseCode == 200) { "Download falhou (HTTP ${c.responseCode}). Tente de novo com internet." }
+   val total = if (release.size > 0) release.size else c.contentLengthLong
+   destino.parentFile?.mkdirs()
+   var done = 0L
+   c.inputStream.use { input ->
+    destino.outputStream().use { out ->
+     val buf = ByteArray(16384)
+     while (true) {
+      val n = input.read(buf)
+      if (n < 0) break
+      out.write(buf, 0, n); done += n
+      if (total > 0) progress((done * 100L / total).toInt().coerceIn(0, 100))
+     }
+    }
+   }
+   require(done > 0) { "Download vazio. Tente de novo." }
   } finally { c.disconnect() }
  }
 }
