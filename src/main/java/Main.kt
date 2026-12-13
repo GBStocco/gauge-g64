@@ -574,6 +574,7 @@ class Main:Base(){
   val glow=MaterialTheme.colorScheme.primary
   val tickColor=MaterialTheme.colorScheme.onSurfaceVariant
   val needleColor=MaterialTheme.colorScheme.onSurface
+  val bgColor=MaterialTheme.colorScheme.background
   Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable{done()},contentAlignment=Alignment.Center){
    Canvas(Modifier.size(300.dp)){
     drawCircle(glow.copy(alpha=0.05f*p.value),size.minDimension/2)
@@ -610,7 +611,7 @@ class Main:Base(){
       androidx.compose.ui.geometry.Offset(cx+(len*Math.cos(angle)).toFloat(),cy+(len*Math.sin(angle)).toFloat()),
       strokeWidth=11f,cap=StrokeCap.Round)
      drawCircle(needleColor,17f,androidx.compose.ui.geometry.Offset(cx,cy))
-     drawCircle(MaterialTheme.colorScheme.background,6.5f,androidx.compose.ui.geometry.Offset(cx,cy))
+     drawCircle(bgColor,6.5f,androidx.compose.ui.geometry.Offset(cx,cy))
     }
     Text("Gauge",style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onBackground,
      modifier=Modifier.padding(top=20.dp).graphicsLayer{alpha=((p.value-0.3f)/0.7f).coerceIn(0f,1f);translationY=(1f-p.value)*24f})
