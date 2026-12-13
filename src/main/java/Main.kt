@@ -199,7 +199,7 @@ class Main:Base(){
  private val splashPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
    if(uri!=null){
     task{
-     val src=contentResolver.openInputStream(uri)!!.use{android.graphics.BitmapFactory.decodeStream(it)}
+     val src=(contentResolver.openInputStream(uri)?:throw IllegalArgumentException("Não foi possível abrir essa imagem.")) .use{android.graphics.BitmapFactory.decodeStream(it)}
      require(src!=null){"Não foi possível ler essa imagem."}
      val side=minOf(src.width,src.height)
      val cropped=android.graphics.Bitmap.createBitmap(src,(src.width-side)/2,(src.height-side)/2,side,side)
@@ -227,7 +227,7 @@ class Main:Base(){
     val wifi=gaugeNetwork(cm)?:throw IllegalArgumentException("Conecte ao Wi-Fi Gauge-Setup.")
     val openPath={path:String->wifi.openConnection(java.net.URL(Ota.gaugeHost+path)) as java.net.HttpURLConnection}
     if(clear)Ota.splashClear(openPath)
-    else Ota.splash(openPath,splashBytes(splashBitmap!!)){p->runOnUiThread{status="Enviando imagem de abertura… $p%"}}
+    else Ota.splash(openPath,splashBytes(splashBitmap?:throw IllegalArgumentException("Escolha uma imagem primeiro."))){p->runOnUiThread{status="Enviando imagem de abertura… $p%"}}
    }}catch(e:IllegalArgumentException){e.message?:"Imagem recusada."}catch(e:Exception){"Sem confirmação. Confira o visor do gauge e a rede Wi-Fi."}
    status=result;busy=false;show(false)
   }
@@ -237,11 +237,38 @@ class Main:Base(){
     image=null;filename="";fileSha=""
     task{
      val name=contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}?:"Firmware"
-     val bytes=contentResolver.openInputStream(uri)!!.use{Ota.image(it)}
+     val bytes=(contentResolver.openInputStream(uri)?:throw IllegalArgumentException("Não foi possível abrir esse arquivo.")) .use{Ota.image(it)}
      runOnUiThread{image=bytes;filename=name;fileSha=Ota.shortHash(bytes)}
      "Integridade conferida. Instale somente arquivos de origem confiável."
     }
    }
+ }
+ private var updateVersion by mutableStateOf<String?>(null)
+ /** Busca a release de firmware mais recente no repositório, baixa, valida e guarda no celular para enviar depois pelo Wi-Fi do gauge. */
+ private fun checkUpdate(){
+  task{
+   val release=Update.latest()?:throw IllegalArgumentException("Nenhuma atualização publicada no repositório ainda.")
+   val installed=wifiState?.takeIf{it.ok}?.version
+   if(installed!=null&&Update.compare(release.version,installed)<=0)
+    return@task "O gauge já está na versão mais recente ($installed). Nada para baixar."
+   val bytes=Update.download(release){p->runOnUiThread{percent=p}}
+   java.io.File(filesDir,"firmware-cache.bin").writeBytes(bytes)
+   getPreferences(0).edit().putString("update_file",release.fileName).putString("update_version",release.version).apply()
+   runOnUiThread{image=bytes;filename=release.fileName;fileSha=Ota.shortHash(bytes);updateVersion=release.version}
+   "Atualização ${release.version} baixada e conferida (${formatBytes(bytes.size.toLong())}). Conecte ao Wi-Fi Gauge-Setup e toque em Enviar firmware."+(if(installed!=null)" Versão instalada: $installed." else "")
+  }
+ }
+ /** Recarrega o firmware baixado do repositório, se houver, para enviar sem precisar baixar de novo. */
+ private fun restoreCachedUpdate(){
+  try{
+   val f=java.io.File(filesDir,"firmware-cache.bin")
+   val name=getPreferences(0).getString("update_file",null)
+   if(f.exists()&&name!=null){
+    val bytes=Ota.image(f.inputStream())
+    image=bytes;filename=name;fileSha=Ota.shortHash(bytes)
+    updateVersion=getPreferences(0).getString("update_version",null)
+   }
+  }catch(e:Exception){/* cache inválido: ignora e deixa o usuário baixar de novo */}
  }
  private fun sendFirmware(bin:ByteArray?){
   otaVersionBefore=wifiState?.version
@@ -308,6 +335,7 @@ class Main:Base(){
    if(!working){
     tile(Icons.Rounded.Wifi,"Abrir Wi-Fi","Gauge-Setup"){startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))}
     tile(Icons.Rounded.Memory,"Consultar versão instalada","Toque para verificar a conexão"){refreshWifi()}
+    tile(Icons.Rounded.CloudDownload,"Buscar atualização no repositório",updateVersion?.let{"Baixada: $it"}?:"Baixa a versão mais recente com internet"){checkUpdate()}
     tile(Icons.Rounded.Folder,"Selecionar firmware OTA",filename){filePicker.launch(arrayOf("*/*"))}
    }
    val bin=image
@@ -318,7 +346,7 @@ class Main:Base(){
       Text(filename)
       Text("Tamanho: ${formatBytes(bin.size.toLong())}")
       Text("SHA-256: $fileSha…")
-      Text("Imagem OTA reconhecida e integridade conferida. A versão de destino não está disponível nos metadados lidos pelo app; confirme-a no Gauge após reiniciar.",style=MaterialTheme.typography.bodyMedium)
+      Text(if(updateVersion!=null&&filename==getPreferences(0).getString("update_file",null))"Atualização $updateVersion baixada do repositório. Integridade conferida." else "Imagem OTA reconhecida e integridade conferida. A versão de destino não está disponível nos metadados lidos pelo app; confirme-a no Gauge após reiniciar.",style=MaterialTheme.typography.bodyMedium)
       val g=wifiState
       if(g?.ok==true&&g.freeBytes!=null){
        val free=g.freeBytes
@@ -466,6 +494,7 @@ class Main:Base(){
  otaDone=preferences.getBoolean("ota_done",false)
  otaVersionBefore=preferences.getString("ota_version_before",null)
  restoreProfiles()
+ restoreCachedUpdate()
  enableEdgeToEdge();setContent{
  val systemDark=isSystemInDarkTheme()
  val darkTheme=when(themeMode){1->false;2->true;else->systemDark}
@@ -721,7 +750,7 @@ class Main:Base(){
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal=6.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
      tabs.forEachIndexed{i,t->
       val sel=tab==i
-      Surface(onClick={if(!working)tab=i},shape=RoundedCornerShape(percent=50),color=if(sel)MaterialTheme.colorScheme.secondaryContainer.copy(alpha=if(dockGlass)0.85f else 1f) else Color.Transparent,contentColor=if(sel)MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant){
+      Surface(onClick={if(!working)tab=i},modifier=Modifier.widthIn(min=48.dp).heightIn(min=48.dp),shape=RoundedCornerShape(percent=50),color=if(sel)MaterialTheme.colorScheme.secondaryContainer.copy(alpha=if(dockGlass)0.85f else 1f) else Color.Transparent,contentColor=if(sel)MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant){
        Row(Modifier.padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
         Icon(icons[i],t,Modifier.size(22.dp))
         if(sel)Text(t,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
