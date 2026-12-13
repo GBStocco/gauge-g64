@@ -576,10 +576,6 @@ class Main:Base(){
   val needleColor=MaterialTheme.colorScheme.onSurface
   val bgColor=MaterialTheme.colorScheme.background
   Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable{done()},contentAlignment=Alignment.Center){
-   Canvas(Modifier.size(300.dp)){
-    drawCircle(glow.copy(alpha=0.05f*p.value),size.minDimension/2)
-    drawCircle(glow.copy(alpha=0.04f*p.value),size.minDimension/2.7f)
-   }
    Column(horizontalAlignment=Alignment.CenterHorizontally){
     Canvas(Modifier.size(190.dp).graphicsLayer{scaleX=0.92f+0.08f*p.value;scaleY=0.92f+0.08f*p.value}){
      val stroke=30f;val inset=stroke/2+16f
