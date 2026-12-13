@@ -572,10 +572,12 @@ class Main:Base(){
   }
   val colors=listOf(Color(0xff34a853),Color(0xff8cc63f),Color(0xfffbbc04),Color(0xfffa7b17),Color(0xffea4335))
   val glow=MaterialTheme.colorScheme.primary
+  val tickColor=MaterialTheme.colorScheme.onSurfaceVariant
+  val needleColor=MaterialTheme.colorScheme.onSurface
   Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable{done()},contentAlignment=Alignment.Center){
-   Canvas(Modifier.size(340.dp)){
-    drawCircle(glow.copy(alpha=0.10f*p.value),size.minDimension/2)
-    drawCircle(glow.copy(alpha=0.06f*p.value),size.minDimension/2.6f)
+   Canvas(Modifier.size(300.dp)){
+    drawCircle(glow.copy(alpha=0.05f*p.value),size.minDimension/2)
+    drawCircle(glow.copy(alpha=0.04f*p.value),size.minDimension/2.7f)
    }
    Column(horizontalAlignment=Alignment.CenterHorizontally){
     Canvas(Modifier.size(190.dp).graphicsLayer{scaleX=0.92f+0.08f*p.value;scaleY=0.92f+0.08f*p.value}){
@@ -588,25 +590,29 @@ class Main:Base(){
       val a=Math.toRadians((135f+t*27f).toDouble())
       val r1=size.width/2-inset+10f;val r0=r1-(if(t%5==0)16f else 10f)
       val vis=((p.value*11f)-t).coerceIn(0f,1f)
-      if(vis>0f)drawLine(Color(0xff9aa0a6).copy(alpha=vis),
+      if(vis>0f)drawLine(tickColor.copy(alpha=vis),
        androidx.compose.ui.geometry.Offset(cx+(r0*Math.cos(a)).toFloat(),cy+(r0*Math.sin(a)).toFloat()),
        androidx.compose.ui.geometry.Offset(cx+(r1*Math.cos(a)).toFloat(),cy+(r1*Math.sin(a)).toFloat()),
        strokeWidth=4f,cap=StrokeCap.Round)
      }
-     colors.forEachIndexed{i,c->
-      val segStart=135f+i*54f;val segSweep=49f
-      val visible=(p.value*270f-(i*54f)).coerceIn(0f,segSweep)
-      if(visible>0f)drawArc(c,segStart,visible,false,topLeft,arcSize,style=Stroke(stroke,cap=StrokeCap.Round))
+     // arco contínuo: 180 fatias de 1,5° com cor interpolada (degradê verde→vermelho), sem vãos
+     fun lerpColor(a:Color,b:Color,t:Float)=Color(
+      a.red+(b.red-a.red)*t,a.green+(b.green-a.green)*t,a.blue+(b.blue-a.blue)*t)
+     val steps=180;val drawn=(p.value*steps).toInt()
+     for(i in 0 until drawn){
+      val t=i/(steps-1f);val pos=t*(colors.size-1);val idx=pos.toInt().coerceAtMost(colors.size-2)
+      val c=lerpColor(colors[idx],colors[idx+1],pos-idx)
+      drawArc(c,135f+i*1.5f,1.7f,false,topLeft,arcSize,style=Stroke(stroke,cap=if(i==0||i==drawn-1)StrokeCap.Round else StrokeCap.Butt))
      }
      val angle=Math.toRadians((135f+270f*needle.value).toDouble())
      val len=size.width/2-inset-16f
-     drawLine(Color(0xff5f6368),androidx.compose.ui.geometry.Offset(cx,cy),
+     drawLine(needleColor.copy(alpha=0.75f),androidx.compose.ui.geometry.Offset(cx,cy),
       androidx.compose.ui.geometry.Offset(cx+(len*Math.cos(angle)).toFloat(),cy+(len*Math.sin(angle)).toFloat()),
       strokeWidth=11f,cap=StrokeCap.Round)
-     drawCircle(Color(0xff3c4043),17f,androidx.compose.ui.geometry.Offset(cx,cy))
-     drawCircle(Color.White,6.5f,androidx.compose.ui.geometry.Offset(cx,cy))
+     drawCircle(needleColor,17f,androidx.compose.ui.geometry.Offset(cx,cy))
+     drawCircle(MaterialTheme.colorScheme.background,6.5f,androidx.compose.ui.geometry.Offset(cx,cy))
     }
-    Text("Gauge",style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold,
+    Text("Gauge",style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onBackground,
      modifier=Modifier.padding(top=20.dp).graphicsLayer{alpha=((p.value-0.3f)/0.7f).coerceIn(0f,1f);translationY=(1f-p.value)*24f})
     Text("Wi-Fi OTA",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
      modifier=Modifier.graphicsLayer{alpha=((p.value-0.5f)/0.5f).coerceIn(0f,1f);translationY=(1f-p.value)*16f})
