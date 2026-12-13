@@ -5,10 +5,10 @@ import java.net.URL
 import org.json.JSONArray
 
 /**
- * Atualização do firmware pelo repositório público no GitHub.
+ * Atualização do firmware e do app pela internet.
  *
- * Cada firmware publicado é uma release com tag "fw-G6.4.x" e o arquivo OTA
- * ".bin" anexado. O app lista as releases, pega a mais recente que tenha um
+ * Cada firmware publicado tem uma versão "G6.4.x" e o arquivo OTA
+ * ".bin" anexado. O app consulta as versões publicadas, pega a mais recente que tenha um
  * ".bin", baixa e valida com as mesmas regras do arquivo manual
  * (marcador + SHA-256 no fim do arquivo, ver [Ota.image]).
  *
@@ -17,7 +17,7 @@ import org.json.JSONArray
  * sendo manual, com confirmação, pelo fluxo normal da aba Firmware.
  */
 object Update {
- /** Repositório público que publica as releases do firmware. */
+ /** Origem das atualizações publicadas. */
  const val repo = "GBStocco/gauge-g64"
  private const val api = "https://api.github.com/repos/$repo/releases?per_page=30"
 
@@ -43,13 +43,13 @@ object Update {
   }
 
  /**
-  * Release de firmware mais recente publicada, ou null se não houver
+  * Versão de firmware mais recente publicada, ou null se não houver
   * nenhuma com ".bin" anexado. Lança IllegalArgumentException com mensagem
-  * pronta para o usuário quando a rede ou o GitHub falham.
+  * pronta para o usuário quando a rede falha.
   */
  fun latest(): Release? = latestWith("fw-", ".bin")
 
- /** Release mais recente do próprio app (tag "app-x.y" com APK anexado). */
+ /** Versão mais recente do próprio app, com APK publicado. */
  fun latestApp(): Release? = latestWith("app-", ".apk")
 
  private fun latestWith(prefix: String, extension: String): Release? {
@@ -57,8 +57,8 @@ object Update {
   try {
    when (c.responseCode) {
     200 -> Unit
-    403, 429 -> throw IllegalArgumentException("O GitHub limitou as consultas por agora. Tente de novo em alguns minutos.")
-    else -> throw IllegalArgumentException("O GitHub respondeu ${c.responseCode}. Confira a internet e tente de novo.")
+    403, 429 -> throw IllegalArgumentException("Muitas consultas por agora. Tente de novo em alguns minutos.")
+    else -> throw IllegalArgumentException("O servidor de atualizações respondeu ${c.responseCode}. Confira a internet e tente de novo.")
    }
    val releases = JSONArray(c.inputStream.bufferedReader().readText())
    var best: Release? = null
@@ -82,7 +82,7 @@ object Update {
  }
 
  /**
-  * Baixa o ".bin" da release e devolve os bytes já validados por
+  * Baixa o ".bin" da versão e devolve os bytes já validados por
   * [Ota.image]. [progress] recebe 0..100.
   */
  fun download(release: Release, progress: (Int) -> Unit): ByteArray {
@@ -107,7 +107,7 @@ object Update {
   } finally { c.disconnect() }
  }
 
- /** Baixa um arquivo da release para [destino] (usado no APK do app). */
+ /** Baixa um arquivo publicado para [destino] (usado no APK do app). */
  fun downloadToFile(release: Release, destino: java.io.File, progress: (Int) -> Unit) {
   require(release.url.startsWith("https://")) { "Endereço de download inválido." }
   val c = get(release.url)
