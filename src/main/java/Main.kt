@@ -270,6 +270,36 @@ class Main:Base(){
    }
   }catch(e:Exception){/* cache inválido: ignora e deixa o usuário baixar de novo */}
  }
+ private var appUpdateText by mutableStateOf("")
+ private var appUpdateBusy by mutableStateOf(false)
+ private fun appVersion():String=try{packageManager.getPackageInfo(packageName,0).versionName?:"?"}catch(e:Exception){"?"}
+ /** Busca release app-x.y no repositório, baixa o APK, confere o pacote e abre a instalação do Android. */
+ private fun checkAppUpdate(){
+  if(appUpdateBusy)return
+  appUpdateBusy=true;appUpdateText="Consultando o repositório…"
+  uiScope.launch{
+   try{
+    val release=withContext(Dispatchers.IO){Update.latestApp()}
+    if(release==null){appUpdateText="Nenhuma atualização do app publicada ainda. Você está na ${appVersion()}.";return@launch}
+    if(Update.compare(release.version,appVersion())<=0){appUpdateText="Você já está na versão mais recente (${appVersion()}).";return@launch}
+    appUpdateText="Baixando a versão ${release.version}…"
+    val apk=java.io.File(cacheDir,"updates/Gauge-App-${release.version}.apk")
+    withContext(Dispatchers.IO){Update.downloadToFile(release,apk){p->runOnUiThread{appUpdateText="Baixando a versão ${release.version}… $p%"}}}
+    val info=packageManager.getPackageArchiveInfo(apk.absolutePath,0)
+    require(info!=null&&info.packageName==packageName){"O arquivo baixado não é deste app. Instalação cancelada."}
+    appUpdateText="Versão ${release.version} baixada. Confirme a instalação na tela do Android."
+    if(!packageManager.canRequestPackageInstalls()){
+     appUpdateText="Permita instalar apps por este app e toque em buscar de novo. O arquivo já está baixado."
+     startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:$packageName")))
+     return@launch
+    }
+    val uri=androidx.core.content.FileProvider.getUriForFile(this@Main,"$packageName.fileprovider",apk)
+    startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+   }catch(e:IllegalArgumentException){appUpdateText=e.message?:"Não foi possível atualizar."}
+   catch(e:Exception){appUpdateText="Sem confirmação. Confira a internet e tente de novo."}
+   finally{appUpdateBusy=false}
+  }
+ }
  private fun sendFirmware(bin:ByteArray?){
   otaVersionBefore=wifiState?.version
   task(otaOperation=true){
@@ -728,6 +758,10 @@ class Main:Base(){
        title("Dock")
        segments(listOf("Sólida","Glass"),if(dockGlass)1 else 0){dockGlass=it==1;getPreferences(0).edit().putBoolean("dock_glass",dockGlass).apply()}
        Text("Glass usa a biblioteca Vitro (Liquid Glass): a dock vira vidro de verdade, com desfoque e refração do conteúdo que passa por trás ao rolar a tela.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+       title("Atualização do app")
+       Text("Versão instalada: ${appVersion()}. A busca consulta as releases do repositório no GitHub e baixa o APK novo; a instalação é confirmada por você na tela do Android e mantém perfis e configurações.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+       Button(onClick={checkAppUpdate()},enabled=!appUpdateBusy,modifier=Modifier.fillMaxWidth().height(48.dp)){if(appUpdateBusy)CircularProgressIndicator(Modifier.size(20.dp)) else Text("Buscar atualização do app")}
+       if(appUpdateText.isNotEmpty())Text(appUpdateText,style=MaterialTheme.typography.bodyMedium)
      }
    }
    return
