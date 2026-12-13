@@ -17,12 +17,14 @@ android {
   }
  }
  buildTypes {
-  debug { signingConfig signingConfigs.gauge }
-  release { signingConfig signingConfigs.gauge }
+  // R8 + shrink nos dois tipos: o APK entregue é o debug do Actions e o
+  // material-icons-extended inteiro deixava o arquivo com ~18 MB.
+  debug { signingConfig signingConfigs.gauge; minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' }
+  release { signingConfig signingConfigs.gauge; minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' }
  }
  namespace 'br.com.gauge.wifi'
  compileSdk 37
- defaultConfig { applicationId 'br.com.gauge.wifi'; minSdk 26; targetSdk 37; versionCode 5; versionName '2.2' }
+ defaultConfig { applicationId 'br.com.gauge.wifi'; minSdk 26; targetSdk 37; versionCode 6; versionName '2.3' }
  buildFeatures { compose true }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
