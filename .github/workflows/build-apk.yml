@@ -43,8 +43,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" --title "APK build ${{ github.run_number }}" --notes "Build automático do commit ${{ github.sha }}." build/outputs/apk/debug/*.apk
           VERSION=$(grep -o "versionName '[^']*'" build.gradle | head -1 | cut -d"'" -f2)
           APK=$(ls build/outputs/apk/debug/*.apk | head -1)
           cp "$APK" "Gauge-App-$VERSION.apk"
