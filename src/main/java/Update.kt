@@ -19,7 +19,7 @@ import org.json.JSONArray
 object Update {
  /** Origem das atualizações publicadas. */
  const val repo = "GBStocco/gauge-g64"
- private const val api = "https://api.github.com/repos/$repo/releases?per_page=30"
+ private const val api = "https://api.github.com/repos/$repo/releases?per_page=100"
 
  data class Release(val version: String, val fileName: String, val url: String, val size: Long, val notes: String)
 
@@ -53,16 +53,19 @@ object Update {
  fun latestApp(): Release? = latestWith("app-", ".apk")
 
  private fun latestWith(prefix: String, extension: String): Release? {
-  val c = get(api)
-  try {
-   when (c.responseCode) {
-    200 -> Unit
-    403, 429 -> throw IllegalArgumentException("Muitas consultas por agora. Tente de novo em alguns minutos.")
-    else -> throw IllegalArgumentException("O servidor de atualizações respondeu ${c.responseCode}. Confira a internet e tente de novo.")
-   }
-   val releases = JSONArray(c.inputStream.bufferedReader().readText())
-   var best: Release? = null
-   for (i in 0 until releases.length()) {
+  // As releases "build-N" de cada compilação ocupam a lista: sem paginar,
+  // as "app-"/"fw-" saem da primeira página e a atualização some em silêncio.
+  var best: Release? = null
+  for (page in 1..3) {
+   val c = get("$api&page=$page")
+   try {
+    when (c.responseCode) {
+     200 -> Unit
+     403, 429 -> throw IllegalArgumentException("Muitas consultas por agora. Tente de novo em alguns minutos.")
+     else -> throw IllegalArgumentException("O servidor de atualizações respondeu ${c.responseCode}. Confira a internet e tente de novo.")
+    }
+    val releases = JSONArray(c.inputStream.bufferedReader().readText())
+    for (i in 0 until releases.length()) {
     val r = releases.getJSONObject(i)
     if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue
     val tag = r.optString("tag_name")
@@ -76,9 +79,11 @@ object Update {
      val candidate = Release(version, name, a.optString("browser_download_url"), a.optLong("size"), r.optString("body").trim())
      if (best == null || compare(candidate.version, best.version) > 0) best = candidate
     }
-   }
-   return best
-  } finally { c.disconnect() }
+    }
+    if (releases.length() < 100) break
+   } finally { c.disconnect() }
+  }
+  return best
  }
 
  /**
