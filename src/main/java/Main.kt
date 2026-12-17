@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -334,23 +335,34 @@ class Main:Base(){
  @Composable fun WifiStatusCard(){
    val w=wifiState
    val ok=w?.ok==true
+   var expanded by remember{mutableStateOf(false)}
+   // Compacto quando conectado; erro sempre expandido com a instrução.
+   val showDetails=expanded||(w!=null&&!ok)
    Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surfaceContainer){
-     Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+     Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
       Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
        Icon(if(ok)Icons.Rounded.Wifi else Icons.Rounded.WifiOff,null,tint=if(ok)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
-       Text(if(ok)"Conectado à Gauge-Setup" else "Wi-Fi não confirmado",fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurface,modifier=Modifier.weight(1f))
+       Column(Modifier.weight(1f)){
+        Text(if(ok)"Conectado à Gauge-Setup" else "Wi-Fi não confirmado",fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurface)
+        if(ok&&w?.version!=null)Text("Gauge ${w.version}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+       }
        if(wifiChecking)CircularProgressIndicator(Modifier.size(20.dp)) else TextButton(onClick={refreshWifi()},modifier=Modifier.height(48.dp)){Text("Verificar")}
+       IconButton(onClick={expanded=!expanded},modifier=Modifier.size(48.dp)){
+        Icon(if(showDetails)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,if(showDetails)"Recolher detalhes" else "Mostrar detalhes")
+       }
       }
-      if(w==null)Text("Toque em Verificar para confirmar a conexão com o gauge.",style=MaterialTheme.typography.bodyMedium)
-      else{
-       if(w.ssid!=null)Text("Rede: ${w.ssid}"+(w.signal?.let{" • sinal $it dBm"}?:""),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-       else Text("Nome da rede (SSID) não visível — o Android só mostra com a permissão de localização.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-       if(w.ip!=null)Text("IP do celular: ${w.ip}",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-       if(w.version!=null&&w.freeBytes!=null)Text("Gauge: ${w.version} • ${w.freeBytes/1024} KiB livres",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-       if(w.problem!=null){Text(w.problem,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.error);if(w.hint!=null)Text(w.hint,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+      if(showDetails){
+       if(w==null)Text("Toque em Verificar para confirmar a conexão com o gauge.",style=MaterialTheme.typography.bodyMedium)
+       else{
+        if(w.ssid!=null)Text("Rede: ${w.ssid}"+(w.signal?.let{" • sinal $it dBm"}?:""),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        else Text("Nome da rede (SSID) não visível — o Android só mostra com a permissão de localização.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(w.ip!=null)Text("IP do celular: ${w.ip}",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(w.version!=null&&w.freeBytes!=null)Text("Gauge: ${w.version} • ${w.freeBytes/1024} KiB livres",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(w.problem!=null){Text(w.problem,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.error);if(w.hint!=null)Text(w.hint,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+       }
+       if(w?.ssid==null&&android.os.Build.VERSION.SDK_INT<=32&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)
+       TextButton(onClick={locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)},modifier=Modifier.height(48.dp)){Text("Permitir localização para ver o SSID")}
       }
-      if(w?.ssid==null&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)
-      TextButton(onClick={locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)},modifier=Modifier.height(48.dp)){Text("Permitir localização para ver o SSID")}
      }
    }
  }
@@ -423,10 +435,111 @@ class Main:Base(){
  override fun show(keep:Boolean){rev++;save()}
  private fun ask(s:String,f:()->Unit){action=f;question=s}
  private fun pick(s:String,o:List<String>,i:Int,f:(Int)->Unit){options=o;selected=i;choose=f;sheet=s}
+
+ /** Avisos simples do validador de perfil: não bloqueiam o envio, só apontam configuração provavelmente errada. */
+ private fun profileWarnings():List<String>{
+  val warnings=mutableListOf<String>()
+  try{
+   val shift=data[0][5].toIntOrNull()?:0
+   if(shift>0&&1900+100*shift>7500)warnings+="Shift light acima de 7500 rpm."
+   val water=data[0][6].toIntOrNull()?:0
+   if(water>0&&89+water>115)warnings+="Alerta de água acima de 115 °C."
+   for(screen in 1..10){
+    val r=data[screen]
+    val ids=(0..2).map{r[2+it*7].toIntOrNull()}
+    if(ids.filterNotNull().distinct().size<ids.filterNotNull().size)
+     warnings+="Tela $screen repete o mesmo parâmetro em mais de uma posição."
+    for(slot in 0..2){
+     val k=2+slot*7
+     val mode=r[k+5].toIntOrNull()?:0
+     val limit=r[k+6].toFloatOrNull()
+     val start=r[k+1].toFloatOrNull();val end=r[k+2].toFloatOrNull()
+     if(mode!=0&&limit!=null&&start!=null&&end!=null&&(limit<start||limit>end))
+      warnings+="Tela $screen: limite de alerta de ${names.getOrNull(r[k].toIntOrNull()?:-1)?:"parâmetro"} fora da escala visível."
+    }
+   }
+  }catch(e:Exception){}
+  return warnings
+ }
+ /** Perfis prontos: conjuntos de telas de fábrica reaproveitando as escalas padrão. Carregar só muda o rascunho. */
+ private val presetProfiles=listOf(
+  Triple("Rua","Uso diário, shift 6500 rpm","""G5 1 0 0 1 46 16 0 0 1
+1 0 4 -1 3 0 0 0 0 5 -1 3 1 0 0 0 4 -1 3 2 2 0 0
+1 0 0 0 8000 0 0 0 0 0 0 8000 1 2 0 0 13 0 240 2 0 0 0
+1 0 7 0 200 0 0 0 0 8 0 200 1 0 0 0 7 0 200 2 2 0 0
+1 0 11 40 120 0 0 0 0 10 0 150 1 0 0 0 15 -20 100 2 0 0 0
+1 0 1 -20 60 0 0 0 0 2 -20 20 1 0 0 0 0 0 8000 2 0 0 0
+1 0 12 10 16 0 0 0 0 12 10 16 1 1 0 0 12 10 16 2 2 0 0
+1 1 11 40 120 1 0 0 0 12 10 16 2 0 0 0 13 0 240 3 0 0 0
+1 1 4 -1 3 1 0 0 0 5 -1 3 2 0 0 0 0 0 8000 3 0 0 0
+1 1 10 0 150 1 0 0 0 15 -20 100 2 0 0 0 11 40 120 3 0 0 0
+1 1 1 -20 60 1 0 0 0 2 -20 20 2 0 0 0 7 0 200 3 0 0 0"""),
+  Triple("Puxada","Turbo e giro primeiro, shift 6800 rpm, alerta de turbo","""G5 1 0 0 1 49 16 0 0 1
+1 0 4 -1 3 0 0 1 2.2 5 -1 3 1 0 0 0 4 -1 3 2 2 0 0
+1 0 0 0 8000 0 0 0 0 0 0 8000 1 2 0 0 13 0 240 2 0 0 0
+1 0 7 0 200 0 0 0 0 8 0 200 1 0 0 0 7 0 200 2 2 0 0
+1 1 4 -1 3 1 0 0 0 5 -1 3 2 0 0 0 0 0 8000 3 0 0 0
+1 0 11 40 120 0 0 1 110 10 0 150 1 0 0 0 15 -20 100 2 0 0 0
+1 0 1 -20 60 0 0 0 0 2 -20 20 1 0 0 0 0 0 8000 2 0 0 0
+1 1 10 0 150 1 0 0 0 15 -20 100 2 0 0 0 11 40 120 3 0 0 0
+1 1 1 -20 60 1 0 0 0 2 -20 20 2 0 0 0 7 0 200 3 0 0 0
+1 1 11 40 120 1 0 0 0 12 10 16 2 0 0 0 13 0 240 3 0 0 0
+1 0 12 10 16 0 0 0 0 12 10 16 1 1 0 0 12 10 16 2 2 0 0"""),
+  Triple("Diagnóstico","Avanço, correção, rail e bateria primeiro","""G5 1 0 0 1 0 16 0 0 1
+1 0 1 -20 60 0 0 0 0 2 -20 20 1 0 0 0 0 0 8000 2 0 0 0
+1 0 7 0 200 0 0 0 0 8 0 200 1 0 0 0 7 0 200 2 2 0 0
+1 0 12 10 16 0 0 0 0 12 10 16 1 1 0 0 12 10 16 2 2 0 0
+1 0 11 40 120 0 0 0 0 10 0 150 1 0 0 0 15 -20 100 2 0 0 0
+1 0 4 -1 3 0 0 0 0 5 -1 3 1 0 0 0 4 -1 3 2 2 0 0
+1 0 0 0 8000 0 0 0 0 0 0 8000 1 2 0 0 13 0 240 2 0 0 0
+1 1 1 -20 60 1 0 0 0 2 -20 20 2 0 0 0 7 0 200 3 0 0 0
+1 1 10 0 150 1 0 0 0 15 -20 100 2 0 0 0 11 40 120 3 0 0 0
+1 1 11 40 120 1 0 0 0 12 10 16 2 0 0 0 13 0 240 3 0 0 0
+1 1 4 -1 3 1 0 0 0 5 -1 3 2 0 0 0 0 0 8000 3 0 0 0"""),
+  Triple("Aquecimento","Só temperaturas, bateria e turbo visíveis","""G5 1 0 0 1 0 16 0 0 1
+1 0 11 40 120 0 0 0 0 10 0 150 1 0 0 0 15 -20 100 2 0 0 0
+1 1 11 40 120 1 0 0 0 12 10 16 2 0 0 0 13 0 240 3 0 0 0
+1 0 12 10 16 0 0 0 0 12 10 16 1 1 0 0 12 10 16 2 2 0 0
+1 0 4 -1 3 0 0 0 0 5 -1 3 1 0 0 0 4 -1 3 2 2 0 0
+0 0 0 0 8000 0 0 0 0 0 0 8000 1 2 0 0 13 0 240 2 0 0 0
+0 0 7 0 200 0 0 0 0 8 0 200 1 0 0 0 7 0 200 2 2 0 0
+0 0 1 -20 60 0 0 0 0 2 -20 20 1 0 0 0 0 0 8000 2 0 0 0
+0 1 4 -1 3 1 0 0 0 5 -1 3 2 0 0 0 0 0 8000 3 0 0 0
+0 1 10 0 150 1 0 0 0 15 -20 100 2 0 0 0 11 40 120 3 0 0 0
+0 1 1 -20 60 1 0 0 0 2 -20 20 2 0 0 0 7 0 200 3 0 0 0"""),
+  Triple("Viagem","Velocidade, temperaturas e bateria, sem shift","""G5 1 0 0 1 0 16 0 0 1
+1 0 0 0 8000 0 0 0 0 0 0 8000 1 2 0 0 13 0 240 2 0 0 0
+1 0 11 40 120 0 0 0 0 10 0 150 1 0 0 0 15 -20 100 2 0 0 0
+1 0 12 10 16 0 0 0 0 12 10 16 1 1 0 0 12 10 16 2 2 0 0
+1 0 4 -1 3 0 0 0 0 5 -1 3 1 0 0 0 4 -1 3 2 2 0 0
+1 1 11 40 120 1 0 0 0 12 10 16 2 0 0 0 13 0 240 3 0 0 0
+1 0 7 0 200 0 0 0 0 8 0 200 1 0 0 0 7 0 200 2 2 0 0
+0 0 1 -20 60 0 0 0 0 2 -20 20 1 0 0 0 0 0 8000 2 0 0 0
+0 1 4 -1 3 1 0 0 0 5 -1 3 2 0 0 0 0 0 8000 3 0 0 0
+0 1 10 0 150 1 0 0 0 15 -20 100 2 0 0 0 11 40 120 3 0 0 0
+0 1 1 -20 60 1 0 0 0 2 -20 20 2 0 0 0 7 0 200 3 0 0 0""")
+ )
+ private fun loadPreset(name:String,contents:String){
+  ask("Substituir o rascunho atual pelo perfil pronto \"$name\"? Ele não será enviado até você tocar em Enviar ao Gauge."){
+   recordUndo()
+   try{
+    load(contents)
+    page=0
+    status="Perfil pronto \"$name\" carregado no rascunho."
+   }catch(e:Exception){
+    status="Perfil pronto inválido."
+   }
+   show(false)
+  }
+ }
  private fun confirmSendToGauge(){
-  if(valid())ask("Gravar as dez telas e as preferências no Gauge conectado?\n\n${summarizeProfileChanges(deviceProfile,pack(),names.toList())}"){
+  if(valid()){
+   val warnings=profileWarnings()
+   val warningText=if(warnings.isEmpty())"" else "\n\nAvisos:\n"+warnings.joinToString("\n"){"• $it"}
+   ask("Gravar as dez telas e as preferências no Gauge conectado?\n\n${summarizeProfileChanges(deviceProfile,pack(),names.toList())}$warningText"){
    tab=1
    sync(true)
+   }
   }
  }
  /** Troca de perfil com o gauge (ler/enviar as dez telas) via coroutines com o escopo da Activity, cancelado no onDestroy. Mesma lógica do sync() anterior, sem Thread crua. */
@@ -640,8 +753,44 @@ class Main:Base(){
  Text("Preto absoluto",Modifier.weight(1f));Switch(absoluteBlack,{absoluteBlack=it;getPreferences(0).edit().putBoolean("absolute_black",absoluteBlack).apply()})}}
  @Composable fun option(icon:ImageVector,name:String,opts:List<String>,r:Array<String>,k:Int){
  tile(icon,name,opts[r[k].toInt()]){pick(name,opts,r[k].toInt()){recordUndo();r[k]=it.toString();show(true)}}}
+ /** Seletor de cor com amostras de verdade: círculos tocáveis, degradê desenhado como gradiente. */
+ @Composable fun colorPicker(name:String,labels:List<String>,swatches:List<Color?>,r:Array<String>,k:Int){
+ val selected=r[k].toIntOrNull()?:0
+ Surface(shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.5f)),modifier=Modifier.fillMaxWidth()){
+  Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+    Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),contentAlignment=Alignment.Center){Icon(Icons.Rounded.Palette,null,tint=MaterialTheme.colorScheme.onPrimaryContainer,modifier=Modifier.size(21.dp))}
+    Column{Text(name,fontWeight=FontWeight.SemiBold);Text(labels.getOrElse(selected){""},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+   }
+   Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    labels.forEachIndexed{i,label->
+     val swatch=swatches.getOrNull(i)
+     Box(Modifier.size(44.dp).clip(CircleShape)
+      .then(if(swatch==null)Modifier.background(Brush.linearGradient(listOf(Color(0xff34a853),Color(0xfffbbc04),Color(0xfffa7b17),Color(0xffea4335)))) else Modifier.background(swatch))
+      .border(if(i==selected)3.dp else 1.dp,if(i==selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,CircleShape)
+      .clickable{if(i!=selected){recordUndo();r[k]=i.toString();show(true)}},
+      contentAlignment=Alignment.Center){
+      if(i==selected)Icon(Icons.Rounded.Check,label,tint=Color.White,modifier=Modifier.size(22.dp))
+     }
+    }
+   }
+  }
+ }}
  @Composable fun number(name:String,r:Array<String>,k:Int,m:Modifier=Modifier){
- OutlinedTextField(r[k],{val value=it.replace(',','.');if(value.matches(Regex("[-+]?[0-9]*(\\.[0-9]*)?"))){recordUndo();r[k]=value;show(true)}},m,label={Text(name)},singleLine=true,shape=RoundedCornerShape(18.dp),isError=r[k].toFloatOrNull()==null,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Text))}
+ val current=r[k].toFloatOrNull()
+ fun step(dir:Int){
+  val v=current?:return
+  val size=when{kotlin.math.abs(v)>=1000f->100f;kotlin.math.abs(v)>=100f->10f;kotlin.math.abs(v)>=10f->1f;else->0.1f}
+  val next=v+dir*size
+  recordUndo()
+  r[k]=if(next==next.toInt().toFloat())next.toInt().toString() else "%.1f".format(java.util.Locale.US,next)
+  show(true)
+ }
+ Row(m,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
+  IconButton(onClick={step(-1)},enabled=current!=null,modifier=Modifier.size(40.dp)){Icon(Icons.Rounded.Remove,"Diminuir $name")}
+  OutlinedTextField(r[k],{val value=it.replace(',','.');if(value.matches(Regex("[-+]?[0-9]*(\\.[0-9]*)?"))){recordUndo();r[k]=value;show(true)}},Modifier.weight(1f),label={Text(name)},singleLine=true,shape=RoundedCornerShape(18.dp),isError=current==null,supportingText=if(current==null)({ Text("Número inválido") }) else null,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+  IconButton(onClick={step(1)},enabled=current!=null,modifier=Modifier.size(40.dp)){Icon(Icons.Rounded.Add,"Aumentar $name")}
+ }}
  @Composable fun segments(labels:List<String>,idx:Int,f:(Int)->Unit){
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){labels.forEachIndexed{i,s->
  Surface(onClick={f(i)},modifier=Modifier.weight(1f).height(48.dp),shape=RoundedCornerShape(percent=50),color=if(i==idx)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,contentColor=if(i==idx)MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface){Box(contentAlignment=Alignment.Center){Text(s)}}
@@ -650,8 +799,13 @@ class Main:Base(){
  val r=row();var tri by remember(page){mutableStateOf(r[1]=="1")}
  tile(Icons.Rounded.Dashboard,"Tela ${page+1} de 10",names[r[2].toInt()]+if(r[0]=="0")" · Oculta" else ""){pick("Escolher tela",(1..10).map{"$it   "+names[data[it][2].toInt()]+if(data[it][0]=="0")" · Oculta" else ""},page){page=it.coerceIn(0,9);slot=0}}
  Surface(shape=RoundedCornerShape(36.dp),color=MaterialTheme.colorScheme.surfaceContainer){
- Column(Modifier.fillMaxWidth().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally){
- AndroidView(factory={Dial().apply{previewPercent=this@Main.previewPercent;triMode=tri}},modifier=Modifier.fillMaxWidth().height(214.dp),update={it.previewPercent=previewPercent;it.triMode=tri;it.invalidate()})
+ Column(Modifier.fillMaxWidth().padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+ // Prévia em círculo com aro, igual ao gauge físico: dentro do círculo é sempre preto.
+ Box(Modifier.size(238.dp).clip(CircleShape).background(Color(0xff2b2e33)).border(2.dp,MaterialTheme.colorScheme.outlineVariant,CircleShape),contentAlignment=Alignment.Center){
+  Box(Modifier.size(222.dp).clip(CircleShape).background(Color.Black),contentAlignment=Alignment.Center){
+   AndroidView(factory={Dial().apply{previewPercent=this@Main.previewPercent;triMode=tri}},modifier=Modifier.size(222.dp).clip(CircleShape),update={it.previewPercent=previewPercent;it.triMode=tri;it.invalidate()})
+  }
+ }
  Text("Prévia simulada — não é leitura ao vivo",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
  }}
  Text("Valor de exemplo: ${(previewPercent*100).toInt()}% da escala")
@@ -675,7 +829,7 @@ class Main:Base(){
  Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){number("Início",r,k+1,Modifier.weight(1f));number("Fim",r,k+2,Modifier.weight(1f))}
  if((r[k+1].toFloatOrNull()?:0f)>=(r[k+2].toFloatOrNull()?:0f))Text("O fim deve ser maior que o início.",color=MaterialTheme.colorScheme.error)
  }
- option(Icons.Rounded.Palette,"Cor",listOf("Degradê","Ciano","Âmbar","Azul","Verde","Violeta"),r,k+3)
+ colorPicker("Cor",listOf("Degradê","Ciano","Âmbar","Azul","Verde","Violeta"),listOf(null,Color(0xff00eeee),Color(0xffffaf32),Color(0xff398aff),Color(0xff56ed82),Color(0xffba89ff)),r,k+3)
  option(Icons.Rounded.Notifications,"Alerta",listOf("Desligado","Acima ou igual","Abaixo ou igual"),r,k+5)
  if(r[k+5]!="0")number("Limite em "+units[id],r,k+6,Modifier.fillMaxWidth())
  }
@@ -687,6 +841,15 @@ class Main:Base(){
   val old=row();val step=if(dest>page)1 else -1;while(page!=dest){data[page+1]=data[page+1+step];page+=step};data[page+1]=old
   show(true)
  }}}
+ val warnings=profileWarnings()
+ if(warnings.isNotEmpty()){
+  Surface(shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.errorContainer,modifier=Modifier.fillMaxWidth()){
+   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+    Text("Confira antes de enviar",fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onErrorContainer)
+    warnings.forEach{Text("• $it",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onErrorContainer)}
+   }
+  }
+ }
  }
  @Composable fun Device(version:Int){
  Text(status,style=MaterialTheme.typography.titleMedium)
@@ -697,7 +860,7 @@ class Main:Base(){
  title("Preferências do manômetro")
  val h=data[0];toggle("Abertura DS",h,1);toggle("Espelhar HUD",h,3);toggle("Suavizar movimentos",h,4)
  option(Icons.Rounded.ScreenRotation,"Rotação",listOf("0°","90°","180°","270°"),h,2)
- option(Icons.Rounded.Palette,"Cor de destaque",listOf("Ciano","Verde","Âmbar","Violeta"),h,7)
+ colorPicker("Cor de destaque",listOf("Ciano","Verde","Âmbar","Violeta"),listOf(Color(0xff00eeee),Color(0xff56ed82),Color(0xffffaf32),Color(0xffba89ff)),h,7)
  option(Icons.Rounded.Speed,"Shift light",listOf("Desligado")+(1..51).map{"${1900+100*it} rpm"},h,5)
  option(Icons.Rounded.Thermostat,"Alerta de água",listOf("Desligado")+(1..41).map{"${89+it} °C"},h,6)
  toggle("DTC com borda vermelha",h,8)
@@ -736,6 +899,12 @@ class Main:Base(){
  }
  @Composable fun Profiles(){
  Text("Salve perfis com nomes para alternar entre configurações. O formato de exportação G5 continua compatível.")
+ title("Perfis prontos")
+ Text("Conjuntos de telas prontos para carregar no rascunho. Nada é enviado ao gauge até você tocar em Enviar.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+ presetProfiles.forEach{(name,description,contents)->
+  tile(Icons.Rounded.AutoAwesome,name,description){loadPreset(name,contents)}
+ }
+ title("Meus perfis")
  if(previousDeviceProfile!=null)tile(Icons.Rounded.RestartAlt,"Carregar perfil anterior","Volta ao rascunho; não envia automaticamente"){restorePreviousProfile()}
  tile(Icons.Rounded.Save,"Salvar rascunho como perfil"){if(valid())requestProfileName("Salvar perfil"){name->saveNamedProfile(name)}}
  if(savedProfiles.isEmpty())Text("Nenhum perfil nomeado salvo ainda.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -866,17 +1035,24 @@ class Main:Base(){
     }
    }
    if(tab!=3){
-    if(dockGlass){
-     Box(Modifier.size(52.dp).glassEffect(backdrop,Glass.Regular.tint(MaterialTheme.colorScheme.primary).interactive(),CircleShape).clickable(enabled=!busy&&!working){confirmSendToGauge()},contentAlignment=Alignment.Center){
-      if(busy)CircularProgressIndicator(Modifier.size(22.dp),color=MaterialTheme.colorScheme.onPrimary)else Icon(Icons.Rounded.Send,"Enviar ao Gauge",tint=MaterialTheme.colorScheme.onPrimary)
-     }
-    }else FloatingActionButton(
-     onClick={if(!busy&&!working)confirmSendToGauge()},
-     modifier=Modifier.size(52.dp),
-     shape=CircleShape,
-     containerColor=MaterialTheme.colorScheme.primary,
-     contentColor=MaterialTheme.colorScheme.onPrimary
-    ){if(busy)CircularProgressIndicator(Modifier.size(22.dp),color=MaterialTheme.colorScheme.onPrimary)else Icon(Icons.Rounded.Send,"Enviar ao Gauge")}
+    // Indicador de alterações não enviadas: rascunho diferente do último perfil lido/enviado,
+    // ou qualquer edição desde a abertura quando ainda não há referência do gauge.
+    val hasUnsent=rev.let{deviceProfile?.let{it.trim()!=pack().trim()}?:undoStack.isNotEmpty()}
+    val sendLabel=if(hasUnsent)"Enviar ao Gauge, há alterações não enviadas" else "Enviar ao Gauge"
+    Box{
+     if(dockGlass){
+      Box(Modifier.size(52.dp).glassEffect(backdrop,Glass.Regular.tint(MaterialTheme.colorScheme.primary).interactive(),CircleShape).clickable(enabled=!busy&&!working){confirmSendToGauge()},contentAlignment=Alignment.Center){
+       if(busy)CircularProgressIndicator(Modifier.size(22.dp),color=MaterialTheme.colorScheme.onPrimary)else Icon(Icons.Rounded.Send,sendLabel,tint=MaterialTheme.colorScheme.onPrimary)
+      }
+     }else FloatingActionButton(
+      onClick={if(!busy&&!working)confirmSendToGauge()},
+      modifier=Modifier.size(52.dp),
+      shape=CircleShape,
+      containerColor=MaterialTheme.colorScheme.primary,
+      contentColor=MaterialTheme.colorScheme.onPrimary
+     ){if(busy)CircularProgressIndicator(Modifier.size(22.dp),color=MaterialTheme.colorScheme.onPrimary)else Icon(Icons.Rounded.Send,sendLabel)}
+     if(hasUnsent&&!busy)Box(Modifier.align(Alignment.TopEnd).size(15.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error).border(2.dp,MaterialTheme.colorScheme.background,CircleShape))
+    }
    }
   }
  }
